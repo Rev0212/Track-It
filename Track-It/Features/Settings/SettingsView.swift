@@ -1,0 +1,97 @@
+import CoreData
+import SwiftUI
+
+struct SettingsView: View {
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.managedObjectContext) private var viewContext
+    @State private var profiles: [ProfileModel] = []
+    @State private var dailyReminderEnabled: Bool = false
+    private let cloudAvailability = SyncStatusService.cloudAvailability()
+    private let notificationService = NotificationService()
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Account") {
+                    Text("Active: \(appState.activeProfileName)")
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Label(
+                                SyncStatusService.statusTitle(for: cloudAvailability),
+                                systemImage: SyncStatusService.statusSymbol(for: cloudAvailability)
+                            )
+                            .foregroundStyle(SyncStatusService.statusColor(for: cloudAvailability))
+                            Spacer()
+                        }
+
+                        Text(SyncStatusService.statusSubtitle(for: cloudAvailability))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .background(Color(.secondarySystemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                    Picker("Switch Profile", selection: selectedProfileBinding) {
+                        ForEach(profiles) { profile in
+                            Text(profile.name).tag(Optional(profile.id))
+                        }
+                    }
+
+                    NavigationLink("Manage Profiles") {
+                        ProfileManagerView(isOnboardingFlow: false, enablesDailyReminder: dailyReminderEnabled)
+                    }
+
+                    NavigationLink("Category Manager") {
+                        CategoryManagerView()
+                    }
+                }
+
+                Section("Notifications") {
+                    Toggle("Daily Reminder", isOn: $dailyReminderEnabled)
+                        .onChange(of: dailyReminderEnabled) { _, enabled in
+                            if enabled {
+                                notificationService.requestAuthorization()
+                                notificationService.scheduleDailyReminder()
+                            } else {
+                                notificationService.cancelDailyReminder()
+                            }
+                        }
+                }
+
+                Section("Siri") {
+                    NavigationLink("Test Siri Actions") {
+                        SiriTestView()
+                    }
+                }
+
+                Section {
+                    Button("Logout", role: .destructive) {
+                        appState.logout()
+                    }
+                }
+            }
+            .navigationTitle("Settings")
+            .onAppear(perform: loadProfiles)
+        }
+    }
+
+    private var selectedProfileBinding: Binding<UUID?> {
+        Binding {
+            appState.activeProfileId
+        } set: { newValue in
+            guard
+                let newValue,
+                let profile = profiles.first(where: { $0.id == newValue })
+            else {
+                return
+            }
+            appState.switchProfile(to: profile)
+        }
+    }
+
+    private func loadProfiles() {
+        profiles = (try? DataRepository.fetchProfiles(in: viewContext)) ?? []
+    }
+}

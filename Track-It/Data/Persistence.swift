@@ -14,10 +14,10 @@ struct PersistenceController {
     static let preview: PersistenceController = {
         let result = PersistenceController(inMemory: true)
         let viewContext = result.container.viewContext
-        for _ in 0..<10 {
-            let newItem = Item(context: viewContext)
-            newItem.timestamp = Date()
-        }
+        let profile = NSEntityDescription.insertNewObject(forEntityName: "UserProfile", into: viewContext)
+        profile.setValue(UUID(), forKey: "id")
+        profile.setValue("Preview User", forKey: "name")
+        profile.setValue(Date(), forKey: "createdAt")
         do {
             try viewContext.save()
         } catch {
