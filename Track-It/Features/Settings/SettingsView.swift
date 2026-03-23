@@ -6,6 +6,8 @@ struct SettingsView: View {
     @Environment(\.managedObjectContext) private var viewContext
     @State private var profiles: [ProfileModel] = []
     @State private var dailyReminderEnabled: Bool = false
+    @State private var smartReminderEnabled: Bool = false
+    @State private var weeklySummaryEnabled: Bool = false
     private let cloudAvailability = SyncStatusService.cloudAvailability()
     private let notificationService = NotificationService()
 
@@ -51,13 +53,24 @@ struct SettingsView: View {
                 Section("Notifications") {
                     Toggle("Daily Reminder", isOn: $dailyReminderEnabled)
                         .onChange(of: dailyReminderEnabled) { _, enabled in
-                            if enabled {
-                                notificationService.requestAuthorization()
-                                notificationService.scheduleDailyReminder()
-                            } else {
-                                notificationService.cancelDailyReminder()
-                            }
+                            applyNotificationPreferences(requestAuth: enabled)
                         }
+
+                    Toggle("Smart Reminder", isOn: $smartReminderEnabled)
+                        .onChange(of: smartReminderEnabled) { _, enabled in
+                            applyNotificationPreferences(requestAuth: enabled)
+                        }
+
+                    Toggle("Weekly Summary", isOn: $weeklySummaryEnabled)
+                        .onChange(of: weeklySummaryEnabled) { _, enabled in
+                            applyNotificationPreferences(requestAuth: enabled)
+                        }
+                }
+
+                Section("Budgeting") {
+                    NavigationLink("Budget Manager") {
+                        BudgetManagerView()
+                    }
                 }
 
                 Section("Siri") {
@@ -73,7 +86,13 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
-            .onAppear(perform: loadProfiles)
+            .onAppear {
+                loadProfiles()
+                loadReminderPreferencesForActiveProfile()
+            }
+            .onChange(of: appState.activeProfileId) { _, _ in
+                loadReminderPreferencesForActiveProfile()
+            }
         }
     }
 
@@ -93,5 +112,38 @@ struct SettingsView: View {
 
     private func loadProfiles() {
         profiles = (try? DataRepository.fetchProfiles(in: viewContext)) ?? []
+    }
+
+    private func loadReminderPreferencesForActiveProfile() {
+        guard let userId = appState.activeProfileId else {
+            dailyReminderEnabled = false
+            smartReminderEnabled = false
+            weeklySummaryEnabled = false
+            return
+        }
+
+        let prefs = ReminderPreferencesStore.load(for: userId)
+        dailyReminderEnabled = prefs.dailyEnabled
+        smartReminderEnabled = prefs.smartEnabled
+        weeklySummaryEnabled = prefs.weeklySummaryEnabled
+    }
+
+    private func applyNotificationPreferences(requestAuth: Bool) {
+        guard let userId = appState.activeProfileId else { return }
+
+        if requestAuth {
+            notificationService.requestAuthorization()
+        }
+
+        let prefs = ReminderPreferences(
+            dailyEnabled: dailyReminderEnabled,
+            smartEnabled: smartReminderEnabled,
+            weeklySummaryEnabled: weeklySummaryEnabled,
+            dailyHour: 20,
+            dailyMinute: 0
+        )
+
+        ReminderPreferencesStore.save(prefs, for: userId)
+        notificationService.applyPreferences(prefs, userId: userId, in: viewContext)
     }
 }

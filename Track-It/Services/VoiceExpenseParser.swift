@@ -20,7 +20,7 @@ struct VoiceExpenseParser {
     }
 
     private func extractAmount(from input: String) -> Double? {
-        let pattern = "([0-9]+(?:\\.[0-9]{1,2})?)"
+        let pattern = "([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)"
         guard let regex = try? NSRegularExpression(pattern: pattern) else {
             return extractAmountFromNumberWords(input)
         }
@@ -31,11 +31,62 @@ struct VoiceExpenseParser {
             return extractAmountFromNumberWords(input)
         }
 
-        if let numeric = Double(input[amountRange]) {
-            return numeric
+        let rawNumeric = String(input[amountRange])
+        let hasGroupingSeparator = rawNumeric.contains(",")
+        let cleanedNumeric = rawNumeric.replacingOccurrences(of: ",", with: "")
+
+        if let numeric = Double(cleanedNumeric) {
+            return applyScaleIfPresent(
+                baseAmount: numeric,
+                hasGroupingSeparator: hasGroupingSeparator,
+                input: input,
+                matchRange: match.range
+            )
         }
 
         return extractAmountFromNumberWords(input)
+    }
+
+    private func applyScaleIfPresent(
+        baseAmount: Double,
+        hasGroupingSeparator: Bool,
+        input: String,
+        matchRange: NSRange
+    ) -> Double {
+        let trailingStart = input.index(input.startIndex, offsetBy: matchRange.location + matchRange.length)
+        let trailing = String(input[trailingStart...])
+        let tokens = trailing
+            .split(separator: " ")
+            .map { normalizeWord(String($0)) }
+            .filter { !$0.isEmpty }
+
+        guard !tokens.isEmpty else { return baseAmount }
+
+        let currencyTokens: Set<String> = ["rs", "rupee", "rupees", "inr"]
+        let scales: [String: Double] = ["thousand": 1_000, "lakh": 100_000, "million": 1_000_000, "crore": 10_000_000]
+
+        let first = tokens[0]
+        if let scale = scales[first], shouldApplyScale(baseAmount: baseAmount, scale: scale, hasGroupingSeparator: hasGroupingSeparator) {
+            return baseAmount * scale
+        }
+
+        if currencyTokens.contains(first), tokens.count > 1 {
+            let second = tokens[1]
+            if let scale = scales[second], shouldApplyScale(baseAmount: baseAmount, scale: scale, hasGroupingSeparator: hasGroupingSeparator) {
+                return baseAmount * scale
+            }
+        }
+
+        return baseAmount
+    }
+
+    private func shouldApplyScale(baseAmount: Double, scale: Double, hasGroupingSeparator: Bool) -> Bool {
+        if hasGroupingSeparator && baseAmount >= scale {
+            // Prevent over-scaling noisy transcripts like "15,000 thousand".
+            return false
+        }
+
+        return baseAmount < scale
     }
 
     private func extractAmountFromNumberWords(_ input: String) -> Double? {
@@ -160,7 +211,7 @@ struct VoiceExpenseParser {
             "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine",
             "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
             "eighteen", "nineteen", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
-            "eighty", "ninety", "hundred", "thousand", "lakh", "million", "and", "point"
+            "eighty", "ninety", "hundred", "thousand", "lakh", "million", "crore", "and", "point"
         ]
         return allNumberWords.contains(token)
     }
@@ -178,7 +229,7 @@ struct VoiceExpenseParser {
             "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
             "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90
         ]
-        let largeScales: [String: Double] = ["thousand": 1_000, "lakh": 100_000, "million": 1_000_000]
+        let largeScales: [String: Double] = ["thousand": 1_000, "lakh": 100_000, "million": 1_000_000, "crore": 10_000_000]
 
         var total: Double = 0
         var current: Double = 0

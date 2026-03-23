@@ -196,8 +196,13 @@ struct AddExpenseSheet: View {
 
     private func parseVoicePhrase() {
         Task {
-            let learned = fetchLearnedCategoryRaw(for: viewModel.voicePhrase)
-            await viewModel.parseVoicePhrase(with: learned, candidateCategories: categoryOptions)
+            await viewModel.parseVoicePhrase(with: nil, candidateCategories: categoryOptions)
+
+            let parsedDescription = viewModel.descriptionText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !parsedDescription.isEmpty else { return }
+
+            let learned = fetchLearnedCategoryRaw(for: parsedDescription)
+            await viewModel.autoCategorize(with: learned, candidateCategories: categoryOptions)
         }
     }
 

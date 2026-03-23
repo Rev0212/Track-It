@@ -8,8 +8,10 @@ struct DashboardView: View {
     @State private var showingAddExpense: Bool = false
     @State private var selectedPeriod: DashboardPeriod = .month
     @State private var expenses: [ExpenseModel] = []
+    @State private var budgetStatuses: [BudgetStatusModel] = []
     @State private var animateCards: Bool = false
     private let cloudAvailability = SyncStatusService.cloudAvailability()
+    private let notificationService = NotificationService()
 
     private var filteredExpenses: [ExpenseModel] {
         let calendar = Calendar.current
@@ -77,6 +79,26 @@ struct DashboardView: View {
                         .clipShape(RoundedRectangle(cornerRadius: UITheme.cornerRadius, style: .continuous))
                         .opacity(animateCards ? 1 : 0.8)
                         .scaleEffect(animateCards ? 1 : 0.98)
+
+                        if let budgetAlert = budgetStatuses.first(where: { $0.isExceeded }) {
+                            HStack(alignment: .top, spacing: 10) {
+                                Image(systemName: "exclamationmark.triangle.fill")
+                                    .foregroundStyle(.red)
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Budget Alert")
+                                        .font(.subheadline.bold())
+                                    Text("\(budgetTitle(for: budgetAlert)) exceeded by \((budgetAlert.spent - budgetAlert.budget.limitAmount), format: .currency(code: Locale.current.currency?.identifier ?? "INR")).")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+
+                                Spacer()
+                            }
+                            .padding(UITheme.cardPadding)
+                            .background(Color.red.opacity(0.08))
+                            .clipShape(RoundedRectangle(cornerRadius: UITheme.cornerRadius, style: .continuous))
+                        }
 
                         if !topCategories.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
@@ -186,6 +208,7 @@ struct DashboardView: View {
                             in: viewContext
                         )
                         loadExpenses()
+                        loadBudgetStatuses()
                     } catch {
                         // save failure handled in future pass
                     }
@@ -193,13 +216,17 @@ struct DashboardView: View {
             }
             .onAppear {
                 loadExpenses()
+                loadBudgetStatuses()
                 withAnimation(.spring(response: 0.45, dampingFraction: 0.85)) {
                     animateCards = true
                 }
                 consumeQuickLogRequestIfNeeded()
+                refreshReminderSchedulesIfNeeded()
             }
             .onChange(of: appState.activeProfileId) { _, _ in
                 loadExpenses()
+                loadBudgetStatuses()
+                refreshReminderSchedulesIfNeeded()
             }
             .onChange(of: selectedPeriod) { _, _ in
                 withAnimation(.easeInOut(duration: 0.25)) {
@@ -225,11 +252,33 @@ struct DashboardView: View {
         expenses = (try? DataRepository.fetchExpenses(userId: userId, in: viewContext)) ?? []
     }
 
+    private func loadBudgetStatuses() {
+        guard let userId = appState.activeProfileId else {
+            budgetStatuses = []
+            return
+        }
+
+        budgetStatuses = (try? DataRepository.budgetStatuses(userId: userId, in: viewContext)) ?? []
+    }
+
+    private func budgetTitle(for status: BudgetStatusModel) -> String {
+        guard let categoryRaw = status.budget.categoryRaw else { return "Overall budget" }
+        return CategoryCatalog.displayName(for: categoryRaw, profileId: appState.activeProfileId)
+    }
+
     private func consumeQuickLogRequestIfNeeded() {
         let defaults = UserDefaults.standard
         let requested = defaults.bool(forKey: "openQuickLogRequested")
         guard requested else { return }
         defaults.set(false, forKey: "openQuickLogRequested")
         showingAddExpense = true
+    }
+
+    private func refreshReminderSchedulesIfNeeded() {
+        guard let userId = appState.activeProfileId else { return }
+        let prefs = ReminderPreferencesStore.load(for: userId)
+        guard prefs.dailyEnabled || prefs.smartEnabled || prefs.weeklySummaryEnabled else { return }
+
+        notificationService.applyPreferences(prefs, userId: userId, in: viewContext)
     }
 }

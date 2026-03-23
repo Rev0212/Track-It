@@ -354,6 +354,128 @@ struct DataRepository {
         try context.save()
     }
 
+    static func fetchBudgets(userId: UUID, in context: NSManagedObjectContext) throws -> [BudgetModel] {
+        let request = NSFetchRequest<NSManagedObject>(entityName: Entity.budget)
+        request.predicate = NSPredicate(format: "userId == %@", userId as CVarArg)
+        request.sortDescriptors = [NSSortDescriptor(key: "createdAt", ascending: true)]
+
+        let rows = try context.fetch(request)
+        return rows.compactMap { row in
+            guard
+                let id = row.value(forKey: "id") as? UUID,
+                let budgetUserId = row.value(forKey: "userId") as? UUID,
+                let limitAmount = row.value(forKey: "limitAmount") as? Double,
+                let periodRaw = row.value(forKey: "periodRaw") as? String,
+                let createdAt = row.value(forKey: "createdAt") as? Date
+            else {
+                return nil
+            }
+
+            let categoryRaw = row.value(forKey: "categoryRaw") as? String
+            return BudgetModel(
+                id: id,
+                userId: budgetUserId,
+                categoryRaw: categoryRaw,
+                limitAmount: limitAmount,
+                periodRaw: periodRaw,
+                createdAt: createdAt
+            )
+        }
+    }
+
+    static func upsertBudget(
+        userId: UUID,
+        categoryRaw: String?,
+        limitAmount: Double,
+        periodRaw: String,
+        in context: NSManagedObjectContext
+    ) throws {
+        guard limitAmount > 0 else { return }
+
+        let request = NSFetchRequest<NSManagedObject>(entityName: Entity.budget)
+        if let categoryRaw {
+            request.predicate = NSPredicate(
+                format: "userId == %@ AND periodRaw == %@ AND categoryRaw == %@",
+                userId as CVarArg,
+                periodRaw,
+                categoryRaw
+            )
+        } else {
+            request.predicate = NSPredicate(
+                format: "userId == %@ AND periodRaw == %@ AND categoryRaw == nil",
+                userId as CVarArg,
+                periodRaw
+            )
+        }
+        request.fetchLimit = 1
+
+        if let row = try context.fetch(request).first {
+            row.setValue(limitAmount, forKey: "limitAmount")
+            row.setValue(Date(), forKey: "createdAt")
+        } else {
+            let budget = NSEntityDescription.insertNewObject(forEntityName: Entity.budget, into: context)
+            budget.setValue(UUID(), forKey: "id")
+            budget.setValue(userId, forKey: "userId")
+            budget.setValue(categoryRaw, forKey: "categoryRaw")
+            budget.setValue(limitAmount, forKey: "limitAmount")
+            budget.setValue(periodRaw, forKey: "periodRaw")
+            budget.setValue(Date(), forKey: "createdAt")
+        }
+
+        try context.save()
+    }
+
+    static func deleteBudget(budgetId: UUID, in context: NSManagedObjectContext) throws {
+        let request = NSFetchRequest<NSManagedObject>(entityName: Entity.budget)
+        request.predicate = NSPredicate(format: "id == %@", budgetId as CVarArg)
+        request.fetchLimit = 1
+
+        if let row = try context.fetch(request).first {
+            context.delete(row)
+            try context.save()
+        }
+    }
+
+    static func budgetStatuses(userId: UUID, in context: NSManagedObjectContext) throws -> [BudgetStatusModel] {
+        let budgets = try fetchBudgets(userId: userId, in: context)
+        guard !budgets.isEmpty else { return [] }
+
+        let expenses = try fetchExpenses(userId: userId, in: context)
+        let now = Date()
+        let calendar = Calendar.current
+
+        return budgets.map { budget in
+            let period = BudgetPeriod(rawValue: budget.periodRaw) ?? .monthly
+            let periodStart = startDate(for: period, now: now, calendar: calendar)
+
+            let relevant = expenses.filter { expense in
+                guard expense.date >= periodStart else { return false }
+                if let categoryRaw = budget.categoryRaw {
+                    return expense.categoryRaw == categoryRaw
+                }
+                return true
+            }
+
+            let spent = relevant.reduce(0) { $0 + $1.amount }
+            return BudgetStatusModel(budget: budget, spent: spent)
+        }
+        .sorted { lhs, rhs in
+            if lhs.isExceeded != rhs.isExceeded {
+                return lhs.isExceeded && !rhs.isExceeded
+            }
+            return lhs.progress > rhs.progress
+        }
+    }
+
+    private static func startDate(for period: BudgetPeriod, now: Date, calendar: Calendar) -> Date {
+        switch period {
+        case .weekly:
+            return calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? now
+        case .monthly:
+            return calendar.dateInterval(of: .month, for: now)?.start ?? now
+        }
+    }
+
     static func totalSpentToday(userId: UUID, in context: NSManagedObjectContext) throws -> Double {
         let expenses = try fetchExpenses(userId: userId, in: context)
         let today = Date()

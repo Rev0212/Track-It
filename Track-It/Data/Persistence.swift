@@ -7,6 +7,10 @@
 
 import CoreData
 
+private enum CloudKitConfig {
+    static let containerIdentifier = "iCloud.com.revanth.Track-It"
+}
+
 struct PersistenceController {
     static let shared = PersistenceController()
 
@@ -33,8 +37,16 @@ struct PersistenceController {
 
     init(inMemory: Bool = false) {
         container = NSPersistentCloudKitContainer(name: "Track_It")
+        guard let storeDescription = container.persistentStoreDescriptions.first else {
+            fatalError("Missing persistent store description")
+        }
+
         if inMemory {
-            container.persistentStoreDescriptions.first!.url = URL(fileURLWithPath: "/dev/null")
+            storeDescription.url = URL(fileURLWithPath: "/dev/null")
+        } else {
+            storeDescription.cloudKitContainerOptions = NSPersistentCloudKitContainerOptions(containerIdentifier: CloudKitConfig.containerIdentifier)
+            storeDescription.setOption(true as NSNumber, forKey: NSPersistentHistoryTrackingKey)
+            storeDescription.setOption(true as NSNumber, forKey: NSPersistentStoreRemoteChangeNotificationPostOptionKey)
         }
         container.loadPersistentStores(completionHandler: { (storeDescription, error) in
             if let error = error as NSError? {
@@ -53,5 +65,6 @@ struct PersistenceController {
             }
         })
         container.viewContext.automaticallyMergesChangesFromParent = true
+        container.viewContext.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
     }
 }

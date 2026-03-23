@@ -136,6 +136,8 @@ struct TrackItShortcutsProvider: AppShortcutsProvider {
 }
 
 enum IntentDataStore {
+    private static let cloudKitContainerIdentifier = "iCloud.com.revanth.Track-It"
+
     static func activeProfileId() -> UUID? {
         guard let raw = UserDefaults.standard.string(forKey: "activeProfileId") else { return nil }
         return UUID(uuidString: raw)
@@ -143,6 +145,12 @@ enum IntentDataStore {
 
     static func makeContext() async throws -> NSManagedObjectContext {
         let container = NSPersistentCloudKitContainer(name: "Track_It")
+
+        if let storeDescription = container.persistentStoreDescriptions.first {
+            storeDescription.cloudKitContainerOptions = NSPersistentCloudKitContainerOptions(containerIdentifier: cloudKitContainerIdentifier)
+            storeDescription.setOption(true as NSNumber, forKey: NSPersistentHistoryTrackingKey)
+            storeDescription.setOption(true as NSNumber, forKey: NSPersistentStoreRemoteChangeNotificationPostOptionKey)
+        }
 
         return try await withCheckedThrowingContinuation { continuation in
             container.loadPersistentStores { _, error in
@@ -152,6 +160,7 @@ enum IntentDataStore {
                 }
 
                 container.viewContext.automaticallyMergesChangesFromParent = true
+                container.viewContext.mergePolicy = NSMergeByPropertyObjectTrumpMergePolicy
                 continuation.resume(returning: container.viewContext)
             }
         }

@@ -117,7 +117,7 @@ struct ProfileManagerView: View {
             appState.completeOnboarding(name: profile.name, profileId: profile.id)
             if enablesDailyReminder {
                 notificationService.requestAuthorization()
-                notificationService.scheduleDailyReminder()
+                notificationService.scheduleDailyReminder(userId: profile.id)
             }
         } else {
             appState.switchProfile(to: profile)
